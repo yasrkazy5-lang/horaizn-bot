@@ -9,6 +9,7 @@
 // =====================================================================
 
 const fs = require('fs');
+const net = require('net');
 
 // ---------------------------- تقرير الأخطاء بالتفصيل ----------------------------
 // كل خطأ يتسجل في ملف أخطاء_البوت.log مع الحالة والمكان والمكدس، وفي اللوق ملخص
@@ -70,6 +71,67 @@ const DEFAULTS = {
   autoReconnect: true, autoDefense: true, autoEat: true, kiting: true,
   creeper: true, mlg: true, autoBridge: true, radar: true, autoSort: true, autoArmor: true, guardOwner: true
 };
+
+
+/* ---------------------------- Horizon Control / Starling engine ----------------------------
+ * Embedded in this single file: no separate horizon-control.js is required.
+ * Reads the Starling config created by the Starling app and sends one command per TCP session.
+ */
+class HorizonControl {
+  constructor(options) {
+    options = options || {};
+    this.configPath = options.configPath || process.env.HORIZON_CONFIG || '/storage/emulated/0/Starling/horizon-control.json';
+    this.timeout = Math.max(1000, Number(options.timeout) || 8000);
+  }
+  readConfig() {
+    const config = JSON.parse(fs.readFileSync(this.configPath, 'utf8'));
+    const port = Number(config.port), token = String(config.token || '');
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('منفذ Starling غير صحيح');
+    if (!token) throw new Error('رمز مصادقة Starling غير موجود');
+    return { host: config.host || '127.0.0.1', port, token };
+  }
+  request(command) {
+    if (typeof command !== 'string' || !command.trim() || /[\\r\\n]/.test(command)) return Promise.reject(new Error('أمر Starling غير صالح'));
+    let cfg;
+    try { cfg = this.readConfig(); } catch (e) { return Promise.reject(e); }
+    return new Promise((resolve, reject) => {
+      const socket = require('net').createConnection({ host: cfg.host, port: cfg.port });
+      let buffer = '', phase = 0, settled = false;
+      const finish = (err, value) => {
+        if (settled) return;
+        settled = true;
+        socket.setTimeout(0);
+        socket.destroy();
+        if (err) reject(err); else resolve(value);
+      };
+      socket.setTimeout(this.timeout, () => finish(new Error('انتهت مهلة انتظار Starling')));
+      socket.once('error', e => finish(new Error('تعذر الاتصال بـ Starling: ' + e.message)));
+      socket.once('connect', () => socket.write('auth ' + cfg.token + '\\n' + command.trim() + '\\n'));
+      socket.on('data', chunk => {
+        buffer += chunk.toString('utf8');
+        let at;
+        while ((at = buffer.indexOf('\\n')) >= 0) {
+          const line = buffer.slice(0, at).trim(); buffer = buffer.slice(at + 1);
+          if (!line) continue;
+          let data;
+          try { data = JSON.parse(line); } catch (_) { finish(new Error('رد غير مفهوم من Starling')); return; }
+          if (phase++ === 0) {
+            if (!data || data.ok !== true) { finish(new Error('Starling رفض المصادقة')); return; }
+            continue;
+          }
+          if (data && data.ok === false) { finish(new Error(data.error || data.message || 'فشل أمر Starling')); return; }
+          finish(null, data); return;
+        }
+      });
+    });
+  }
+  status() { return this.request('status'); }
+  state() { return this.request('state'); }
+  inventory() { return this.request('inventory'); }
+  hello() { return this.request('hello'); }
+  command(value) { return this.request('command ' + String(value).replace(/[\\r\\n]/g, ' ').slice(0, 256)); }
+}
+const horizonControl = new HorizonControl();
 
 // ---------------------------- تحميل الواجهة ----------------------------
 function loadHtml() {
@@ -3678,6 +3740,23 @@ io.on('connection', (socket) => {
     sel: socket._sel
   });
 
+
+  socket.on('horizon:status', async () => {
+    try { socket.emit('horizon:result', { data: await horizonControl.status() }); }
+    catch (e) { socket.emit('horizon:result', { error: e.message }); }
+  });
+  socket.on('horizon:state', async () => {
+    try { socket.emit('horizon:result', { data: await horizonControl.state() }); }
+    catch (e) { socket.emit('horizon:result', { error: e.message }); }
+  });
+  socket.on('horizon:command', async (command) => {
+    try {
+      if (typeof command !== 'string' || !command.trim() || command.length > 256) throw new Error('الأمر فارغ أو أطول من المسموح');
+      const result = await horizonControl.request(command.trim());
+      socket.emit('horizon:result', { data: result });
+    } catch (e) { socket.emit('horizon:result', { error: e.message }); }
+  });
+
   socket.on('select', (id) => {
     const c = getBot(id);
     if (!c) return;
@@ -4318,6 +4397,20 @@ button.small { min-height:34px; }
 </header>
 <div id="toast"></div>
 <main>
+<section class="card">
+  <h2>Starling / Horizon Control</h2>
+  <div class="hint" id="horizonState">لم يتم فحص اتصال Starling بعد</div>
+  <div class="grid2" style="margin-top:8px">
+    <button type="button" id="horizonCheck">فحص Starling</button>
+    <button type="button" id="horizonStateBtn">قراءة حالة اللاعب</button>
+  </div>
+  <div class="grid2" style="margin-top:8px">
+    <input id="horizonCommand" type="text" placeholder="أمر Starling مثل: inventory أو move forward 2">
+    <button type="button" id="horizonSend">تنفيذ أمر</button>
+  </div>
+  <pre id="horizonOutput" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;background:#0b1118;padding:9px;border-radius:9px;margin:8px 0 0">جاهز</pre>
+</section>
+
 <section class="card pixcard" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
   <canvas id="pixCanv" width="16" height="16" style="width:128px;height:128px;image-rendering:pixelated;background:#0f151d;border-radius:14px;border:1px solid #2a3749"></canvas>
   <div style="flex:1;min-width:160px">
@@ -4660,6 +4753,26 @@ button.small { min-height:34px; }
 <script>
 var socket = io();
 function $(id) { return document.getElementById(id); }
+
+function horizonShow(value) {
+  $('horizonOutput').textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+}
+$('horizonCheck').onclick = function () {
+  $('horizonState').textContent = 'جاري فحص Starling...';
+  socket.emit('horizon:status');
+};
+$('horizonStateBtn').onclick = function () { socket.emit('horizon:state'); };
+$('horizonSend').onclick = function () {
+  var command = $('horizonCommand').value.trim();
+  if (!command) return toast('اكتب أمر Starling أولاً');
+  socket.emit('horizon:command', command);
+};
+socket.on('horizon:result', function (d) {
+  if (d.error) { $('horizonState').textContent = 'خطأ: ' + d.error; horizonShow(d.error); return; }
+  $('horizonState').textContent = 'Starling متصل ويرد على الأوامر';
+  horizonShow(d.data);
+});
+
 function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 socket.on('connect_error', function () { location.href = '/'; });
 
