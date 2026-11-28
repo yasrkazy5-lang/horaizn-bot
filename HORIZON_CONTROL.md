@@ -1,72 +1,66 @@
-# Horizon Control
+# Horizon Control — دليل التشغيل
 
-مشروع Horizon Control هو طبقة تحكم Node.js تتصل بمحرك Starling الموجود على جهاز Android عبر ملف التحكم المحلي.
+## الملفات
 
-## الحالة الحالية
-
-- [x] قراءة إعدادات Starling من `horizon-control.json`.
-- [x] اتصال TCP ومصادقة الرمز.
-- [x] قراءة hello / status / state / inventory / entities / messages / events / screen.
-- [x] أوامر الحركة والنظر والذهاب للإحداثيات.
-- [x] أوامر كسر ووضع البلوكات والهجوم والشات وأوامر السيرفر.
-- [x] مهلة اتصال ومعالجة أخطاء JSON والمصادقة.
-- [ ] ربط محرك التحكم بواجهة MineBot الحالية.
-- [ ] نقل مهام التعدين والبناء والقتال والمخزون إلى Starling واختبار كل مهمة على حدة.
-- [ ] إزالة Mineflayer بعد اكتمال بدائل الوظائف واختبارات القبول.
-
-**تنبيه:** هذه المرحلة هي نواة الاتصال والتحكم فقط. لا تعتبر بديلاً مكتملاً لـMineflayer ولا تشغّل جميع وظائف MineBot القديمة بعد.
+- `horizon-control.js`: ملف التشغيل الوحيد. يحتوي خادم Node.js وواجهة HTML/CSS/JavaScript ومحرك اتصال Starling المدمج.
+- هذا الملف: تعليمات التثبيت والتشغيل واستكشاف الأخطاء.
 
 ## المتطلبات
 
+- Android مع Termux.
 - Node.js 18 أو أحدث.
-- Starling يعمل على نفس جهاز Android.
-- تفعيل Horizon agent control في Starling.
-- وجود الملف:
+- تطبيق Starling يعمل، مع تفعيل Horizon Agent Control.
+- ملف إعداد Starling موجود في:
   `/storage/emulated/0/Starling/horizon-control.json`
 
-لا تنشر محتوى هذا الملف؛ يحتوي على رمز مصادقة خاص.
+لا تشارك ملف الإعدادات أو قيمة `token` مع أي شخص.
 
-## الاستخدام
+## التثبيت
 
-ضع `بوت_ماين_كرافت (1).js` (ملف التشغيل الوحيد؛ محرك Starling والواجهة HTML مدموجان بداخله) بجانب ملف Node.js الذي سيستخدمه:
+افتح Termux داخل مجلد المشروع، ثم ثبّت اعتماديات الواجهة والبوت الحالية:
 
-```js
-const { HorizonControl } = require('./horizon-control');
-
-const horizon = new HorizonControl();
-
-async function main() {
-  console.log(await horizon.hello());
-  console.log(await horizon.status());
-  console.log(await horizon.inventory());
-}
-
-main().catch(error => {
-  console.error('Horizon Control:', error.message);
-});
+```bash
+pkg update
+pkg install nodejs
+npm install express socket.io mineflayer mineflayer-pathfinder mineflayer-armor-manager vec3
 ```
 
-يمكن تحديد مسار ملف الإعدادات عند الحاجة:
+إضافة جمع البلوكات اختيارية:
 
-```js
-const horizon = new HorizonControl({
-  configPath: '/storage/emulated/0/Starling/horizon-control.json',
-  timeout: 8000
-});
+```bash
+npm install mineflayer-collectblock
 ```
 
-## أوامر الواجهة البرمجية
+## التشغيل
 
-```js
-await horizon.move('forward', 2, { sprint: true });
-await horizon.goto(20, -60, 10);
-await horizon.look(1.2, 0.1);
-await horizon.breakBlock(20, -60, 10);
-await horizon.placeBlock(20, -60, 10, 'stone');
-await horizon.attack();
-await horizon.chat('Hello');
-await horizon.command('time set day');
-await horizon.stop();
+من مجلد المشروع:
+
+```bash
+node horizon-control.js
 ```
 
-أسماء الأوامر ومعاملاتها تعتمد على نسخة Starling المثبتة. يجب اختبارها على نسخة المستخدم قبل تفعيلها في مهام تلقائية.
+افتح العنوان المحلي الذي يظهر في Termux، غالبًا:
+
+```
+http://127.0.0.1:3000
+```
+
+كلمة مرور لوحة التحكم تظهر في Termux عند أول تشغيل، أو استخدم متغير البيئة `DASH_PASS` لتحديد كلمة مرور بنفسك.
+
+## فحص Starling من الواجهة
+
+1. افتح لوحة Horizon Control وسجّل الدخول.
+2. انتقل إلى بطاقة Starling / Horizon Control.
+3. اضغط «فحص Starling».
+4. استخدم «قراءة حالة اللاعب» لعرض حالة اللعبة.
+5. يمكن تجربة أمر مثل `inventory` من خانة الأوامر.
+
+يجب أن يكون Starling مفتوحًا وأن يكون Horizon Agent Control مفعّلًا. إذا فشل الاتصال، تأكد من وجود ملف الإعدادات وصحة المنفذ والرمز، ولا ترسل الرمز في المحادثات أو الصور.
+
+## ملاحظة عن اكتمال النقل
+
+هذا الإصدار يضمّن اتصال Starling وأدوات الفحص والأوامر العامة في ملف التشغيل، لكنه لا يعني أن كل مهام MineBot القديمة انتقلت إلى Starling. ما زالت أجزاء من التشغيل القديم تعتمد على Mineflayer. لا تحذف اعتماديات Mineflayer ولا تعتبر التعدين والبناء والقتال والأتمتة منقولة قبل تنفيذ اختبارات فعلية لكل وظيفة.
+
+## الخطوة التطويرية التالية
+
+إنشاء طبقة محرك موحّدة داخل هذا الملف تربط دورة حياة كل بوت (الاتصال، الفصل، الحالة، السجل) بـStarling، ثم نقل الوظائف واحدةً تلو الأخرى مع اختبارات، قبل تعطيل Mineflayer نهائيًا.
