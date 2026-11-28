@@ -4566,6 +4566,17 @@ button.small { min-height:34px; }
     <button type="button" id="horizonRespawnBtn">إعادة إحياء اللاعب</button>
   </div>
   <div class="grid2" style="margin-top:8px">
+    <input id="horizonSlot" type="text" maxlength="16" placeholder="رقم الخانة 1-9 أو اسم الغرض">
+    <button type="button" id="horizonSelectBtn">اختيار الغرض</button>
+  </div>
+  <div class="grid2" style="margin-top:8px">
+    <button type="button" id="horizonUseBtn">استخدام الغرض الحالي</button>
+    <button type="button" id="horizonCollectBtn">جمع العناصر القريبة</button>
+  </div>
+  <div class="grid2" style="margin-top:8px">
+    <button type="button" id="horizonEntitiesBtn">قراءة الكيانات القريبة</button>
+  </div>
+  <div class="grid2" style="margin-top:8px">
     <input id="horizonCommand" type="text" placeholder="أمر Starling مثل: inventory أو move forward 2">
     <button type="button" id="horizonSend">تنفيذ أمر</button>
   </div>
@@ -4936,6 +4947,14 @@ $('horizonDisconnectBtn').onclick = function () {
   socket.emit('horizon:disconnect');
 };
 $('horizonRespawnBtn').onclick = function () { socket.emit('horizon:respawn'); };
+$('horizonSelectBtn').onclick = function () {
+  var slot = $('horizonSlot').value.trim();
+  if (!slot) return toast('اكتب رقم الخانة أو اسم الغرض');
+  socket.emit('horizon:action', { action: 'select', args: { slot: slot } });
+};
+$('horizonUseBtn').onclick = function () { socket.emit('horizon:action', { action: 'use-item', args: {} }); };
+$('horizonCollectBtn').onclick = function () { socket.emit('horizon:action', { action: 'collect', args: { radius: 8 } }); };
+$('horizonEntitiesBtn').onclick = function () { socket.emit('horizon:action', { action: 'entities', args: { radius: 32 } }); };
 $('horizonMoveBtn').onclick = function () { socket.emit('horizon:action', { action: 'move', args: { direction: 'forward', seconds: 1 } }); };
 $('horizonStopBtn').onclick = function () { socket.emit('horizon:action', { action: 'stop', args: {} }); };
 $('horizonSend').onclick = function () {
