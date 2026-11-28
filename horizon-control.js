@@ -209,6 +209,45 @@ class StarlingBotAdapter {
         if (!message || message.length > 200 || /[\r\n]/.test(message)) throw new Error('رسالة الشات غير صالحة');
         return this.control.request('chat ' + message);
       }
+      case 'select': {
+        const slot = String(args.slot || '');
+        if (!/^(?:[1-9]|[a-z0-9_]+)$/i.test(slot)) throw new Error('حدد خانة 1-9 أو اسم غرض صالح');
+        return this.control.request('select ' + slot);
+      }
+      case 'use-item': {
+        const hold = args.hold === undefined ? '' : ' --hold ' + num(args.hold, 'hold');
+        if (args.hold !== undefined && (Number(args.hold) <= 0 || Number(args.hold) > 10)) throw new Error('مدة استخدام الغرض يجب أن تكون بين 0 و10 ثوانٍ');
+        return this.control.request('use-item' + hold);
+      }
+      case 'drop': {
+        return this.control.request('drop' + (args.all ? ' all' : ''));
+      }
+      case 'interact': {
+        const x = integer(args.x, 'x'), y = integer(args.y, 'y'), z = integer(args.z, 'z');
+        const face = args.face ? String(args.face) : '';
+        if (face && !['down', 'up', 'north', 'south', 'west', 'east'].includes(face)) throw new Error('اتجاه التفاعل غير صالح');
+        return this.control.request('interact ' + x + ' ' + y + ' ' + z + (face ? ' ' + face : '') + (args.sneak ? ' --sneak' : ''));
+      }
+      case 'collect': {
+        const radius = args.radius === undefined ? 8 : num(args.radius, 'radius');
+        if (radius <= 0 || radius > 32) throw new Error('نطاق الجمع يجب أن يكون بين 0 و32');
+        return this.control.request('collect ' + radius);
+      }
+      case 'entities': {
+        const radius = args.radius === undefined ? 32 : num(args.radius, 'radius');
+        if (radius <= 0 || radius > 128) throw new Error('نطاق الكيانات يجب أن يكون بين 0 و128');
+        const type = args.type ? String(args.type).replace(/[^a-z0-9_:.]/gi, '') : '';
+        return this.control.request('entities ' + radius + (type ? ' ' + type : ''));
+      }
+      case 'block': {
+        const x = integer(args.x, 'x'), y = integer(args.y, 'y'), z = integer(args.z, 'z');
+        return this.control.request('block ' + x + ' ' + y + ' ' + z);
+      }
+      case 'command': {
+        const command = String(args.command || '').trim();
+        if (!command || command.length > 200 || /[\r\n]/.test(command)) throw new Error('أمر السيرفر غير صالح');
+        return this.control.request('command ' + command);
+      }
       case 'stop': return this.control.request('stop');
       default: throw new Error('إجراء Starling غير مدعوم في هذه المرحلة');
     }
