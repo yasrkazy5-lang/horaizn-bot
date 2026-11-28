@@ -4313,7 +4313,7 @@ button.small { min-height:34px; }
 </head>
 <body>
 <header>
-  <h1>🤖 أسطول بوتات ماين كرافت</h1>
+  <h1>🧭 Horizon Control</h1>
   <a href="/logout">تسجيل الخروج</a>
 </header>
 <div id="toast"></div>
