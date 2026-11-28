@@ -133,6 +133,76 @@ class HorizonControl {
 }
 const horizonControl = new HorizonControl();
 
+/* Read-only first migration adapter. Legacy Mineflayer tasks remain untouched until
+ * each action has a tested Starling implementation. Starling controls one live game session.
+ */
+class StarlingBotAdapter {
+  constructor(control) { this.control = control; }
+  status() { return this.control.status(); }
+  state() { return this.control.state(); }
+  inventory() { return this.control.inventory(); }
+  async snapshot() {
+    const results = await Promise.allSettled([this.status(), this.state(), this.inventory()]);
+    return {
+      status: results[0].status === 'fulfilled' ? results[0].value : { error: results[0].reason.message },
+      state: results[1].status === 'fulfilled' ? results[1].value : { error: results[1].reason.message },
+      inventory: results[2].status === 'fulfilled' ? results[2].value : { error: results[2].reason.message }
+    };
+  }
+  action(name, args) {
+    args = args || {};
+    const num = (v, label) => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) throw new Error('قيمة غير صحيحة: ' + label);
+      return n;
+    };
+    const integer = (v, label) => {
+      const n = num(v, label);
+      if (!Number.isInteger(n)) throw new Error('يجب أن تكون قيمة صحيحة: ' + label);
+      return n;
+    };
+    switch (name) {
+      case 'move': {
+        const dir = String(args.direction || '');
+        if (!['forward', 'back', 'left', 'right'].includes(dir)) throw new Error('اتجاه الحركة غير صالح');
+        const seconds = num(args.seconds, 'seconds');
+        if (seconds <= 0 || seconds > 10) throw new Error('مدة الحركة يجب أن تكون بين 0 و10 ثوانٍ');
+        return this.control.request('move ' + dir + ' ' + seconds);
+      }
+      case 'goto': {
+        const x = num(args.x, 'x'), y = num(args.y, 'y'), z = num(args.z, 'z');
+        return this.control.request('goto ' + x + ' ' + y + ' ' + z + ' --timeout 30');
+      }
+      case 'look': {
+        const yaw = num(args.yaw, 'yaw'), pitch = num(args.pitch, 'pitch');
+        if (pitch < -90 || pitch > 90) throw new Error('زاوية النظر pitch يجب أن تكون بين -90 و90');
+        return this.control.request('look ' + yaw + ' ' + pitch);
+      }
+      case 'break': {
+        const x = integer(args.x, 'x'), y = integer(args.y, 'y'), z = integer(args.z, 'z');
+        return this.control.request('break ' + x + ' ' + y + ' ' + z + ' --timeout 30');
+      }
+      case 'place': {
+        const x = integer(args.x, 'x'), y = integer(args.y, 'y'), z = integer(args.z, 'z');
+        const item = args.item ? ' --item ' + String(args.item).replace(/[^a-z0-9_]/gi, '') : '';
+        return this.control.request('place ' + x + ' ' + y + ' ' + z + item);
+      }
+      case 'attack': {
+        const id = args.id === undefined || args.id === null || args.id === '' ? '' : ' ' + integer(args.id, 'id');
+        return this.control.request('attack' + id);
+      }
+      case 'chat': {
+        const message = String(args.message || '').trim();
+        if (!message || message.length > 200 || /[\r\n]/.test(message)) throw new Error('رسالة الشات غير صالحة');
+        return this.control.request('chat ' + message);
+      }
+      case 'stop': return this.control.request('stop');
+      default: throw new Error('إجراء Starling غير مدعوم في هذه المرحلة');
+    }
+  }
+}
+const starlingAdapter = new StarlingBotAdapter(horizonControl);
+
 // ---------------------------- تحميل الواجهة ----------------------------
 function loadHtml() {
   const src = fs.readFileSync(__filename, 'utf8');
@@ -3741,6 +3811,17 @@ io.on('connection', (socket) => {
   });
 
 
+  socket.on('horizon:snapshot', async () => {
+    try { socket.emit('horizon:result', { data: await starlingAdapter.snapshot() }); }
+    catch (e) { socket.emit('horizon:result', { error: e.message }); }
+  });
+  socket.on('horizon:action', async (payload) => {
+    try {
+      if (!payload || typeof payload.action !== 'string') throw new Error('طلب Starling غير صالح');
+      const data = await starlingAdapter.action(payload.action, payload.args || {});
+      socket.emit('horizon:result', { data: data });
+    } catch (e) { socket.emit('horizon:result', { error: e.message }); }
+  });
   socket.on('horizon:status', async () => {
     try { socket.emit('horizon:result', { data: await horizonControl.status() }); }
     catch (e) { socket.emit('horizon:result', { error: e.message }); }
@@ -4403,6 +4484,7 @@ button.small { min-height:34px; }
   <div class="grid2" style="margin-top:8px">
     <button type="button" id="horizonCheck">فحص Starling</button>
     <button type="button" id="horizonStateBtn">قراءة حالة اللاعب</button>
+    <button type="button" id="horizonSnapshotBtn">قراءة الحالة والمخزون</button>
   </div>
   <div class="grid2" style="margin-top:8px">
     <input id="horizonCommand" type="text" placeholder="أمر Starling مثل: inventory أو move forward 2">
@@ -4762,6 +4844,7 @@ $('horizonCheck').onclick = function () {
   socket.emit('horizon:status');
 };
 $('horizonStateBtn').onclick = function () { socket.emit('horizon:state'); };
+$('horizonSnapshotBtn').onclick = function () { $('horizonState').textContent = 'جاري قراءة الحالة والمخزون...'; socket.emit('horizon:snapshot'); };
 $('horizonSend').onclick = function () {
   var command = $('horizonCommand').value.trim();
   if (!command) return toast('اكتب أمر Starling أولاً');
