@@ -47,16 +47,12 @@ const path = require('path');
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
-const mineflayer = require('mineflayer');
-const { pathfinder, Movements, goals } = require('mineflayer-pathfinder');
-const armorManager = require('mineflayer-armor-manager');
-const { Vec3 } = require('vec3');
+// Legacy Mineflayer imports removed: Starling is the only active game engine.
 
 // مكتبات اختيارية: إن لم تكن مثبتة تعمل البقية بدونها
 let viewerLib = null;
 viewerLib = null; // الكاميرا الحية 3D موقوفة
-let collectPlugin = null;
-try { collectPlugin = require('mineflayer-collectblock').plugin; } catch (e) { console.log('mineflayer-collectblock غير مثبتة: سيُستخدم جمع الخشب البسيط'); }
+// Mineflayer collect-block plugin removed with the fleet runtime.
 let viewerPortSeq = 3100;
 
 const WEB = {
@@ -3850,24 +3846,12 @@ async function liteBuild(c, my) {
   }
 }
 
-// ---------------------------- Socket.io ----------------------------
-function getBot(id) { return fleet.get(id) || null; }
-
+// ---------------------------- Starling-only Socket.io ----------------------------
 io.on('connection', (socket) => {
-  const first = fleet.values().next().value;
-  socket._sel = first ? first.id : null;
-  socket.emit('init', {
-    fleet: Array.from(fleet.values()).map(summary),
-    logs: first ? first.logs : [],
-    sel: socket._sel
-  });
-
-
+  socket.emit('init', { fleet: [], logs: [], sel: null });
   socket.on('horizon:connect', async (payload) => {
-    try {
-      const data = await starlingAdapter.connect(payload && payload.address, payload && payload.username);
-      socket.emit('horizon:result', { data: data });
-    } catch (e) { socket.emit('horizon:result', { error: e.message }); }
+    try { socket.emit('horizon:result', { data: await starlingAdapter.connect(payload && payload.address, payload && payload.username) }); }
+    catch (e) { socket.emit('horizon:result', { error: e.message }); }
   });
   socket.on('horizon:disconnect', async () => {
     try { socket.emit('horizon:result', { data: await starlingAdapter.disconnect() }); }
@@ -3884,8 +3868,7 @@ io.on('connection', (socket) => {
   socket.on('horizon:action', async (payload) => {
     try {
       if (!payload || typeof payload.action !== 'string') throw new Error('طلب Starling غير صالح');
-      const data = await starlingAdapter.action(payload.action, payload.args || {});
-      socket.emit('horizon:result', { data: data });
+      socket.emit('horizon:result', { data: await starlingAdapter.action(payload.action, payload.args || {}) });
     } catch (e) { socket.emit('horizon:result', { error: e.message }); }
   });
   socket.on('horizon:status', async () => {
@@ -3899,466 +3882,21 @@ io.on('connection', (socket) => {
   socket.on('horizon:command', async (command) => {
     try {
       if (typeof command !== 'string' || !command.trim() || command.length > 256) throw new Error('الأمر فارغ أو أطول من المسموح');
-      const result = await horizonControl.request(command.trim());
-      socket.emit('horizon:result', { data: result });
+      socket.emit('horizon:result', { data: await horizonControl.request(command.trim()) });
     } catch (e) { socket.emit('horizon:result', { error: e.message }); }
-  });
-
-  socket.on('select', (id) => {
-    const c = getBot(id);
-    if (!c) return;
-    socket._sel = id;
-    c.mapCache = null;
-    socket.emit('logs', { id: id, logs: c.logs });
-    socket.emit('lite', liteInfo(c));
-  });
-
-  socket.on('addBot', (cfg) => {
-    cfg = cfg || {};
-    const c = createCtl({ label: String(cfg.label || '').slice(0, 24) || undefined });
-    c.cfg.host = String(cfg.host || '').trim() || c.cfg.host;
-    c.cfg.port = parseInt(cfg.port, 10) || 25565;
-    c.cfg.username = /^\w{1,16}$/.test(String(cfg.username || '')) ? cfg.username : c.cfg.username;
-    c.cfg.owner = String(cfg.owner || '').trim();
-    c.cfg.version = String(cfg.version || '').trim();
-    saveData();
-    socket._sel = c.id;
-    socket.emit('selected', c.id);
-  });
-
-  socket.on('updateBot', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    const host = String(d.host || '').trim();
-    const port = parseInt(d.port, 10);
-    const username = String(d.username || '').trim();
-    if (!host) { logC(c, 'err', 'يرجى إدخال عنوان السيرفر'); return; }
-    if (!(port >= 1 && port <= 65535)) { logC(c, 'err', 'رقم المنفذ غير صحيح'); return; }
-    if (!/^\w{1,16}$/.test(username)) { logC(c, 'err', 'اسم البوت يجب أن يكون إنجليزياً (حتى 16 حرفاً)'); return; }
-    c.cfg = { host: host, port: port, username: username, version: String(d.version || '').trim(), owner: String(d.owner || '').trim(), owners: d.owners !== undefined ? parseOwners(d.owners) : (c.cfg.owners || []) };
-    saveData();
-    logC(c, 'sys', 'تم حفظ إعدادات الاتصال');
-  });
-
-  socket.on('removeBot', (id) => {
-    const c = getBot(id);
-    if (!c) return;
-    stopBot(c);
-    fleet.delete(id);
-    saveData();
-    const first = fleet.values().next().value;
-    socket._sel = first ? first.id : null;
-    socket.emit('selected', socket._sel);
-  });
-
-  socket.on('rename', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    const l = String(d.label || '').trim().slice(0, 24);
-    if (l) { c.label = l; saveData(); }
-  });
-
-  socket.on('connectBot', (id) => {
-    const c = getBot(id);
-    if (!c) return;
-    c.attempts = 0;
-    c.manualStop = false;
-    setStatus(c, 'connecting');
-    queueStart(c); // الاتصال عبر قائمة انتظار حتى لا تضغط البوتات السيرفر
-  });
-  socket.on('disconnectBot', (id) => { const c = getBot(id); if (c) stopBot(c); });
-
-  socket.on('cmd', (d) => {
-    const c = d && getBot(d.id);
-    if (!c || typeof d.name !== 'string') return;
-    const args = Array.isArray(d.args) ? d.args.map((x) => String(x)).slice(0, 4) : [];
-    runCmd(c, d.name, args, 'web');
-  });
-
-  socket.on('area:start', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    if (!c.bot || c.status !== 'connected') { logC(c, 'err', 'البوت غير متصل'); return; }
-    const v = ['x1', 'y1', 'z1', 'x2', 'y2', 'z2'].map((k) => parseInt(d[k], 10));
-    if (v.some((n) => isNaN(n))) { logC(c, 'err', 'أدخل الإحداثيات الستة X Y Z للنقطتين'); return; }
-    const box = { x1: Math.min(v[0], v[3]), x2: Math.max(v[0], v[3]), y1: Math.min(v[1], v[4]), y2: Math.max(v[1], v[4]), z1: Math.min(v[2], v[5]), z2: Math.max(v[2], v[5]) };
-    const total = (box.x2 - box.x1 + 1) * (box.y2 - box.y1 + 1) * (box.z2 - box.z1 + 1);
-    if (total > AREA_MAX) { logC(c, 'err', 'المنطقة كبيرة (' + total + ')، الحد ' + AREA_MAX); return; }
-    runArea(c, box, null).catch((e) => errorReport(c, 'خطأ المنطقة: ', e));
-  });
-
-  socket.on('area:stop', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    stopAll(c);
-    logC(c, 'sys', 'أوقفت تكسير المنطقة (المهمة محفوظة للاستئناف)');
-  });
-
-  socket.on('ench:catalog', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    const kinds = {};
-    for (const k of Object.keys(ENCH_KINDS)) kinds[k] = enchAllowed(c.bot, k);
-    socket.emit('ench:catalog', { id: d.id, kinds: kinds });
-  });
-
-  socket.on('ench:save', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    c.settings.enchTargets = enchSanitize(c.bot, d.targets);
-    saveData();
-    socket.emit('ench:status', { id: d.id, status: enchStatus(c), targets: c.settings.enchTargets });
-  });
-
-  socket.on('ench:start', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    if (!c.bot || c.status !== 'connected') { logC(c, 'err', 'البوت غير متصل'); return; }
-    runEnchant(c).catch((e) => errorReport(c, 'خطأ Enchant: ', e));
-  });
-
-  socket.on('ench:stop', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    stopAll(c);
-    logC(c, 'sys', 'أوقفت Enchant Manager');
-  });
-
-  socket.on('ench:status', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    socket.emit('ench:status', { id: d.id, status: enchStatus(c), targets: (c.settings && c.settings.enchTargets) || [] });
-  });
-
-  socket.on('ores:get', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    socket.emit('ores', { id: d.id, list: c.settings.oreFilter || [] });
-  });
-
-  socket.on('ores:set', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    const list = Array.isArray(d.list) ? d.list : [];
-    c.settings.oreFilter = list.map((x) => String(x)).filter((x) => /^[a-z_]{2,60}$/.test(x)).slice(0, 60);
-    saveData();
-    socket.emit('ores', { id: d.id, list: c.settings.oreFilter });
-  });
-
-  socket.on('recover:list', () => { socket.emit('recover', recoverList()); });
-
-  socket.on('recover:resume', (d) => {
-    const c = d && getBot(d.id);
-    const t = savedTasks[d && d.id];
-    if (!t) return;
-    if (!c || !c.bot || c.status !== 'connected') { if (c) logC(c, 'err', 'شغّل البوت أولاً ثم اضغط Resume'); return; }
-    runArea(c, t.box, t).catch((e) => errorReport(c, 'فشل الاستئناف: ', e));
-  });
-
-  socket.on('recover:cancel', (d) => {
-    if (d && savedTasks[d.id]) { delete savedTasks[d.id]; saveTasks(); }
-    socket.emit('recover', recoverList());
-  });
-
-  socket.on('qcmd', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    const text = String(d.text || '').trim();
-    if (!c.bot || c.status !== 'connected') { emitQres(c, false, text, 'البوت غير متصل'); return; }
-    if (!text.startsWith('/') || text.indexOf('\n') !== -1 || text.length > 250) { emitQres(c, false, text, 'أمر غير صالح'); return; }
-    try {
-      c.bot.chat(text);
-      const m = /^\/sethome\s+(\S+)/.exec(text);
-      if (m) {
-        c.settings.homeNames = Array.from(new Set((c.settings.homeNames || []).concat([m[1]])));
-        saveData();
-      }
-      logC(c, 'sys', 'أرسلت: ' + text);
-      emitQres(c, true, text, '');
-    } catch (e) {
-      emitQres(c, false, text, e.message);
-    }
-  });
-
-  socket.on('qplayers', (d) => {
-    const c = d && getBot(d.id);
-    if (!c || !c.bot) return;
-    const list = Object.keys(c.bot.players || {}).filter((n) => n !== c.bot.username);
-    socket.emit('qplayers', { id: c.id, list: list });
-    const homes = (c.settings.homeNames || []).slice();
-    if (c.home) homes.unshift(BOT_HOME_LABEL);
-    socket.emit('qhomes', { id: c.id, list: homes });
-    socket.emit('qtpl', { id: c.id, tpl: Object.assign({}, QTPL_DEFAULT, c.settings.qtpl || {}) });
-  });
-
-  socket.on('qtpl', (d) => {
-    const c = d && getBot(d.id);
-    if (!c || !d.tpl) return;
-    c.settings.qtpl = Object.assign({}, QTPL_DEFAULT, c.settings.qtpl || {});
-    Object.keys(QTPL_DEFAULT).forEach((k) => { if (typeof d.tpl[k] === 'string' && d.tpl[k].trim()) c.settings.qtpl[k] = d.tpl[k].trim().slice(0, 120); });
-    saveData();
-    socket.emit('qtpl', { id: c.id, tpl: Object.assign({}, QTPL_DEFAULT, c.settings.qtpl) });
-  });
-
-  socket.on('chat', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    if (!c.bot || c.status !== 'connected') { logC(c, 'err', 'البوت غير متصل'); return; }
-    const t = String(d.text || '').slice(0, 256);
-    if (!t.trim()) return;
-    try { c.bot.chat(t); logC(c, 'me', t); } catch (e) { logC(c, 'err', 'تعذر إرسال الرسالة: ' + e.message); }
-  });
-
-  socket.on('inv', async (d) => {
-    const c = d && getBot(d.id);
-    if (!c || !c.bot || c.status !== 'connected') return;
-    const b = c.bot;
-    try {
-      const items = b.inventory.items().filter((i) => i.name === d.name);
-      if (!items.length) return;
-      if (d.action === 'toss') {
-        const total = items.reduce((s, i) => s + i.count, 0);
-        const cnt = d.all ? total : Math.min(total, Math.max(1, parseInt(d.count, 10) || 1));
-        await b.toss(items[0].type, null, cnt);
-        logC(c, 'sys', 'تم رمي ' + cnt + ' × ' + d.name);
-      } else if (d.action === 'equip') {
-        let dest = 'hand';
-        if (/_helmet$/.test(d.name)) dest = 'head';
-        else if (/_chestplate$/.test(d.name)) dest = 'torso';
-        else if (/_leggings$/.test(d.name)) dest = 'legs';
-        else if (/_boots$/.test(d.name)) dest = 'feet';
-        else if (d.name === 'shield') dest = 'off-hand';
-        await b.equip(items[0], dest);
-        logC(c, 'sys', 'تم تجهيز: ' + d.name);
-      }
-    } catch (e) { logC(c, 'err', 'فشل العملية: ' + e.message); }
-  });
-
-  socket.on('ctl', (d) => {
-    const c = d && getBot(d.id);
-    if (c) ctlInput(c, String(d.dir), !!d.on);
-  });
-
-  socket.on('look', (d) => {
-    const c = d && getBot(d.id);
-    if (!c || !c.bot || !c.bot.entity || c.status !== 'connected') return;
-    const b = c.bot;
-    const step = 0.5;
-    let yaw = b.entity.yaw;
-    let pitch = b.entity.pitch;
-    if (d.dir === 'left') yaw += step;
-    else if (d.dir === 'right') yaw -= step;
-    else if (d.dir === 'up') pitch = Math.min(1.5, pitch + 0.3);
-    else if (d.dir === 'down') pitch = Math.max(-1.5, pitch - 0.3);
-    b.look(yaw, pitch, true);
-  });
-
-  socket.on('setting', (d) => {
-    const c = d && getBot(d.id);
-    if (!c || typeof d.key !== 'string') return;
-    if (!Object.prototype.hasOwnProperty.call(DEFAULTS, d.key)) return;
-    c.settings[d.key] = !!d.value;
-    if (d.key === 'autoReconnect' && !c.settings.autoReconnect && c.reconnectTimer) {
-      clearTimeout(c.reconnectTimer);
-      c.reconnectTimer = null;
-      setStatus(c, 'disconnected');
-    }
-    saveData();
-  });
-
-  socket.on('snap', (id) => {
-    const c = getBot(id);
-    if (!c || !c.bot || !c.bot.entity || c.status !== 'connected') return;
-    const b = c.bot;
-    let front = '';
-    try { const bl = b.blockAtCursor(6); if (bl) front = bl.name; } catch (_) { /* تجاهل */ }
-    socket.emit('snap', {
-      id: id, t: Date.now(), map: buildMap(c, 24), yaw: b.entity.yaw, pitch: b.entity.pitch,
-      front: front, ents: entitiesRel(b), pos: summary(c).pos
-    });
-  });
-
-  socket.on('catalog', (id) => {
-    const c = getBot(id);
-    if (!c || !c.bot || c.status !== 'connected' || !c.bot.registry) return;
-    try {
-      if (!c.catalogFor || c.catalogFor !== c.bot) { c.catalog = buildCatalog(c.bot); c.catalogFor = c.bot; }
-      socket.emit('catalog', { id: id, items: c.catalog });
-    } catch (e) { logC(c, 'err', 'تعذر بناء قائمة البلوكات: ' + e.message); }
-  });
-
-  socket.on('gather', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    if (!c.bot || c.status !== 'connected' || !c.bot.entity) { logC(c, 'err', 'البوت غير متصل'); return; }
-    const name = String(d.name || '');
-    if (!c.bot.registry.blocksByName[name]) { logC(c, 'err', 'بلوك غير معروف: ' + name); return; }
-    const qty = Math.max(1, Math.min(2000, parseInt(d.qty, 10) || 16));
-    const chunks = Math.max(1, Math.min(64, parseInt(d.chunks, 10) || 40));
-    gatherTask(c, name, qty, chunks, d.explore !== false).catch((e) => errorReport(c, 'خطأ في المهمة: ', e));
-  });
-
-  socket.on('resumeGather', (id) => {
-    const c = getBot(id);
-    if (!c || !c.gather) return;
-    if (!c.bot || c.status !== 'connected' || !c.bot.entity) { logC(c, 'err', 'البوت غير متصل'); return; }
-    const g = c.gather;
-    if (g.got >= g.qty) { logC(c, 'sys', 'المهمة السابقة مكتملة'); return; }
-    if (!c.bot.registry.blocksByName[g.name]) { logC(c, 'err', 'بلوك غير معروف: ' + g.name); return; }
-    gatherTask(c, g.name, g.qty, g.chunks || 40, g.explore !== false, g.got).catch((e) => errorReport(c, 'خطأ في المهمة: ', e));
-  });
-
-  // ----- Litematica -----
-  socket.on('lite:upload', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    if (c.lite && c.lite.building) { logC(c, 'err', 'أوقف البناء أولاً قبل تغيير المخطط'); return; }
-    try {
-      const buf = Buffer.from(String(d.data || ''), 'base64');
-      if (buf.length > 12 * 1024 * 1024) throw new Error('الملف كبير (الحد 12 ميجا)');
-      const P = parseSchematic(buf);
-      let maxY = 0;
-      for (const e of P.entries) if (e.y > maxY) maxY = e.y;
-      c.lite = {
-        name: String(d.name || P.name || 'مخطط').slice(0, 60), entries: P.entries, view: rotateEntries(P.entries, 0),
-        layers: maxY + 1, layer: 0, origin: null, rot: 0, cursor: 0, done: 0, skipped: 0, wrong: 0,
-        building: false, paused: false, mats: {}
-      };
-      computeNeed(c, 0, false);
-      logC(c, 'sys', 'تم تحليل المخطط: ' + c.lite.name + ' (' + P.entries.length + ' بلوك، ' + c.lite.layers + ' طبقة)');
-    } catch (e) {
-      c.lite = null;
-      logC(c, 'err', 'فشل تحليل الملف: ' + e.message);
-    }
-    emitLite(c);
-  });
-
-  const liteArgs = (c, d) => {
-    if (!c.lite) { logC(c, 'err', 'ارفع ملف المخطط أولاً'); return null; }
-    if (!c.bot || c.status !== 'connected') { logC(c, 'err', 'البوت غير متصل'); return null; }
-    const x = parseInt(d.x, 10), y = parseInt(d.y, 10), z = parseInt(d.z, 10);
-    if ([x, y, z].some(isNaN)) { logC(c, 'err', 'أدخل إحداثيات البناء X Y Z'); return null; }
-    return { x: x, y: y, z: z, rot: ((parseInt(d.rot, 10) || 0) % 4 + 4) % 4 };
-  };
-
-  socket.on('lite:check', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    const a = liteArgs(c, d);
-    if (!a) return;
-    const L = c.lite;
-    L.origin = { x: a.x, y: a.y, z: a.z };
-    L.rot = a.rot;
-    L.view = rotateEntries(L.entries, L.rot);
-    computeNeed(c, 0, true);
-    const unknown = Object.keys(L.mats).filter((n) => !c.bot.registry.itemsByName[n]);
-    if (unknown.length) logC(c, 'err', 'عناصر غير معروفة في هذا الإصدار (قد لا تُبنى): ' + unknown.slice(0, 8).join('، '));
-    const miss = liteMaterials(c).filter((m) => m.have < m.need);
-    logC(c, 'sys', 'فحص الموارد: ' + (miss.length ? miss.slice(0, 12).map((m) => m.name + ' ×' + (m.need - m.have)).join('، ') : 'كل المواد متوفرة'));
-    emitLite(c);
-  });
-
-  socket.on('lite:build', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    const a = liteArgs(c, d);
-    if (!a) return;
-    const L = c.lite;
-    if (L.building) { logC(c, 'err', 'البناء يعمل حالياً'); return; }
-    if (L.cursor >= L.entries.length || L.rot !== a.rot || !L.origin || L.origin.x !== a.x || L.origin.y !== a.y || L.origin.z !== a.z) {
-      L.cursor = 0; L.done = 0; L.skipped = 0; L.wrong = 0;
-    }
-    L.rot = a.rot;
-    L.view = rotateEntries(L.entries, L.rot);
-    L.origin = { x: a.x, y: a.y, z: a.z };
-    computeNeed(c, L.cursor, true);
-    const my = startTask(c, 'build', 'بناء ' + L.name);
-    liteBuild(c, my)
-      .catch((e) => errorReport(c, 'توقف البناء: ', e))
-      .finally(() => endTask(c, my));
-  });
-
-  socket.on('lite:stop', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    stopAll(c);
-    logC(c, 'sys', 'أوقفت البناء والمهام (يمكنك الاستكمال لاحقاً)');
-    setTimeout(() => emitLite(c), 300);
-  });
-
-  socket.on('viewerClose', (id) => {
-    const c = getBot(id);
-    if (c && c.viewerBot) closeViewer(c, c.viewerBot);
-  });
-
-  socket.on('viewer', (id) => {
-    const c = getBot(id);
-    if (!c) return;
-    if (!viewerLib) { logC(c, 'err', 'الكاميرا الحية تحتاج تثبيت prismarine-viewer'); return; }
-    if (!c.bot || c.status !== 'connected') { logC(c, 'err', 'البوت غير متصل'); return; }
-    try {
-      if (c.viewerBot !== c.bot) {
-        if (!c.viewerPort) c.viewerPort = viewerPortSeq++;
-        viewerLib(c.bot, { port: c.viewerPort, firstPerson: true, viewDistance: 4 });
-        c.viewerBot = c.bot;
-        logC(c, 'sys', 'تم تشغيل الكاميرا الحية على المنفذ ' + c.viewerPort);
-      }
-      socket.emit('viewer', { id: id, port: c.viewerPort });
-    } catch (e) { logC(c, 'err', 'تعذر تشغيل الكاميرا: ' + e.message); }
-  });
-
-  socket.on('getPath', (id) => {
-    const c = getBot(id);
-    if (!c) return;
-    const pts = c.path;
-    const step = Math.max(1, Math.ceil(pts.length / 600));
-    const out = [];
-    for (let i = 0; i < pts.length; i += step) out.push([pts[i].x, pts[i].z, pts[i].t]);
-    if (pts.length) { const l = pts[pts.length - 1]; out.push([l.x, l.z, l.t]); }
-    socket.emit('path', { id: id, pts: out });
-  });
-
-  socket.on('addSched', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    const allowed = ['wood', 'mine', 'follow', 'sort', 'stop', 'bridge', 'armor'];
-    if (allowed.indexOf(d.cmd) === -1) return;
-    const every = Math.max(1, Math.min(1440, parseInt(d.every, 10) || 60));
-    const args = Array.isArray(d.args) ? d.args.map((x) => String(x)).filter(Boolean).slice(0, 3) : [];
-    c.schedule.push({ sid: 's' + Date.now(), cmd: d.cmd, args: args, every: every, next: Date.now() + every * 60000 });
-    saveData();
-  });
-
-  socket.on('delSched', (d) => {
-    const c = d && getBot(d.id);
-    if (!c) return;
-    c.schedule = c.schedule.filter((s) => s.sid !== d.sid);
-    saveData();
   });
 });
 
+// ---------------------------- Legacy fleet shutdown ----------------------------
+// The old Mineflayer fleet is intentionally not loaded or exposed to the UI.
+// Task migration is handled by StarlingBotAdapter in this single-player runtime.
 // ---------------------------- حماية وتشغيل ----------------------------
 process.on('uncaughtException', (e) => { console.error('uncaughtException:', e && e.message ? e.message : e); });
 process.on('unhandledRejection', (e) => { console.error('unhandledRejection:', e && e.message ? e.message : e); });
-process.on('SIGINT', () => {
-  for (const c of fleet.values()) { c.manualStop = true; discardBot(c); }
-  process.exit(0);
-});
+process.on('SIGINT', () => { process.exit(0); });
 server.on('error', (e) => { console.error('تعذر تشغيل السيرفر:', e.message); process.exit(1); });
 
-loadData();
-if (fleet.size === 0) {
-  const c = createCtl({
-    cfg: {
-      host: process.env.MC_HOST || 'localhost',
-      port: parseInt(process.env.MC_PORT || '25565', 10),
-      username: process.env.MC_USER || 'MineBot',
-      version: process.env.MC_VERSION || '',
-      owner: process.env.MC_OWNER || ''
-    }
-  });
-  if (process.env.MC_HOST) { c.manualStop = false; setTimeout(() => queueStart(c), 500); }
-}
+// Fleet persistence and automatic Mineflayer startup are disabled. Starling owns the live session.
 
 loadTasks();
 server.listen(WEB.port, WEB.host, () => {
