@@ -28,7 +28,7 @@
 
 ## الاستخدام
 
-ضع `horizon-control.js` بجانب ملف Node.js الذي سيستخدمه:
+ضع `بوت_ماين_كرافت (1).js` (ملف التشغيل الوحيد؛ محرك Starling والواجهة HTML مدموجان بداخله) بجانب ملف Node.js الذي سيستخدمه:
 
 ```js
 const { HorizonControl } = require('./horizon-control');
