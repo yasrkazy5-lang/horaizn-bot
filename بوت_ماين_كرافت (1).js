@@ -91,7 +91,7 @@ class HorizonControl {
     return { host: config.host || '127.0.0.1', port, token };
   }
   request(command) {
-    if (typeof command !== 'string' || !command.trim() || /[\\r\\n]/.test(command)) return Promise.reject(new Error('أمر Starling غير صالح'));
+    if (typeof command !== 'string' || !command.trim() || /[\r\n]/.test(command)) return Promise.reject(new Error('أمر Starling غير صالح'));
     let cfg;
     try { cfg = this.readConfig(); } catch (e) { return Promise.reject(e); }
     return new Promise((resolve, reject) => {
@@ -106,11 +106,11 @@ class HorizonControl {
       };
       socket.setTimeout(this.timeout, () => finish(new Error('انتهت مهلة انتظار Starling')));
       socket.once('error', e => finish(new Error('تعذر الاتصال بـ Starling: ' + e.message)));
-      socket.once('connect', () => socket.write('auth ' + cfg.token + '\\n' + command.trim() + '\\n'));
+      socket.once('connect', () => socket.write('auth ' + cfg.token + '\n' + command.trim() + '\n'));
       socket.on('data', chunk => {
         buffer += chunk.toString('utf8');
         let at;
-        while ((at = buffer.indexOf('\\n')) >= 0) {
+        while ((at = buffer.indexOf('\n')) >= 0) {
           const line = buffer.slice(0, at).trim(); buffer = buffer.slice(at + 1);
           if (!line) continue;
           let data;
@@ -129,7 +129,7 @@ class HorizonControl {
   state() { return this.request('state'); }
   inventory() { return this.request('inventory'); }
   hello() { return this.request('hello'); }
-  command(value) { return this.request('command ' + String(value).replace(/[\\r\\n]/g, ' ').slice(0, 256)); }
+  command(value) { return this.request('command ' + String(value).replace(/[\r\n]/g, ' ').slice(0, 256)); }
 }
 const horizonControl = new HorizonControl();
 
