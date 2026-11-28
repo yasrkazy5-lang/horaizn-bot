@@ -144,10 +144,10 @@ class StarlingBotAdapter {
   connect(address, username) {
     address = String(address || '').trim();
     username = String(username || '').trim();
-    if (!/^(?:[a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::\\d{1,5})?$/i.test(address)) {
+    if (!/^(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::\d{1,5})?$/i.test(address)) {
       throw new Error('عنوان السيرفر غير صالح؛ اكتب domain أو IP مع المنفذ اختياريًا');
     }
-    const portMatch = address.match(/:(\\d{1,5})$/);
+    const portMatch = address.match(/:(\d{1,5})$/);
     if (portMatch && (Number(portMatch[1]) < 1 || Number(portMatch[1]) > 65535)) throw new Error('منفذ السيرفر يجب أن يكون بين 1 و65535');
     if (username && !/^[a-z0-9_]{1,16}$/i.test(username)) throw new Error('اسم اللاعب غير صالح');
     return this.control.request('connect ' + address + (username ? ' ' + username : ''));
