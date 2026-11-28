@@ -121,7 +121,7 @@ function loginPage(err) {
     'h1{margin:0;font-size:18px}input{padding:12px;border-radius:10px;border:1px solid #263241;background:#1c2530;color:#e9eef4;font-size:15px;text-align:center}' +
     'button{padding:12px;border:0;border-radius:10px;background:linear-gradient(135deg,#5aa2ff,#7c5cff);color:#fff;font-size:15px;font-weight:700;cursor:pointer}' +
     '.e{color:#ff5a5f;font-size:13px}</style></head><body>' +
-    '<form method="POST" action="/login"><h1>🤖 أسطول بوتات ماين كرافت</h1>' +
+    '<form method="POST" action="/login"><h1>🧭 Horizon Control</h1>' +
     (err ? '<div class="e">' + err + '</div>' : '') +
     '<input type="password" name="password" placeholder="كلمة السر" autofocus><button type="submit">دخول</button></form></body></html>';
 }
@@ -4146,7 +4146,7 @@ server.listen(WEB.port, WEB.host, () => {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>أسطول بوتات ماين كرافت</title>
+<title>Horizon Control</title>
 <style>
 :root { --bg:#0b0f14; --bg2:#10161d; --card:#151c25; --card2:#1c2530; --text:#e9eef4; --muted:#8795a5; --ok:#35d07f; --bad:#ff5a5f; --warn:#ffb020; --accent:#5aa2ff; --accent2:#7c5cff; --line:#263241; }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
