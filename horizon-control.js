@@ -4485,6 +4485,8 @@ button.small { min-height:34px; }
     <button type="button" id="horizonCheck">فحص Starling</button>
     <button type="button" id="horizonStateBtn">قراءة حالة اللاعب</button>
     <button type="button" id="horizonSnapshotBtn">قراءة الحالة والمخزون</button>
+    <button type="button" id="horizonMoveBtn">تحريك للأمام ثانية</button>
+    <button type="button" id="horizonStopBtn">إيقاف حركة Starling</button>
   </div>
   <div class="grid2" style="margin-top:8px">
     <input id="horizonCommand" type="text" placeholder="أمر Starling مثل: inventory أو move forward 2">
@@ -4845,6 +4847,8 @@ $('horizonCheck').onclick = function () {
 };
 $('horizonStateBtn').onclick = function () { socket.emit('horizon:state'); };
 $('horizonSnapshotBtn').onclick = function () { $('horizonState').textContent = 'جاري قراءة الحالة والمخزون...'; socket.emit('horizon:snapshot'); };
+$('horizonMoveBtn').onclick = function () { socket.emit('horizon:action', { action: 'move', args: { direction: 'forward', seconds: 1 } }); };
+$('horizonStopBtn').onclick = function () { socket.emit('horizon:action', { action: 'stop', args: {} }); };
 $('horizonSend').onclick = function () {
   var command = $('horizonCommand').value.trim();
   if (!command) return toast('اكتب أمر Starling أولاً');
