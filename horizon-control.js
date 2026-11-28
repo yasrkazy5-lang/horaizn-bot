@@ -141,6 +141,19 @@ class StarlingBotAdapter {
   status() { return this.control.status(); }
   state() { return this.control.state(); }
   inventory() { return this.control.inventory(); }
+  connect(address, username) {
+    address = String(address || '').trim();
+    username = String(username || '').trim();
+    if (!/^(?:[a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::\\d{1,5})?$/i.test(address)) {
+      throw new Error('عنوان السيرفر غير صالح؛ اكتب domain أو IP مع المنفذ اختياريًا');
+    }
+    const portMatch = address.match(/:(\\d{1,5})$/);
+    if (portMatch && (Number(portMatch[1]) < 1 || Number(portMatch[1]) > 65535)) throw new Error('منفذ السيرفر يجب أن يكون بين 1 و65535');
+    if (username && !/^[a-z0-9_]{1,16}$/i.test(username)) throw new Error('اسم اللاعب غير صالح');
+    return this.control.request('connect ' + address + (username ? ' ' + username : ''));
+  }
+  disconnect() { return this.control.request('disconnect'); }
+  respawn() { return this.control.request('respawn'); }
   async snapshot() {
     const results = await Promise.allSettled([this.status(), this.state(), this.inventory()]);
     return {
@@ -3811,6 +3824,20 @@ io.on('connection', (socket) => {
   });
 
 
+  socket.on('horizon:connect', async (payload) => {
+    try {
+      const data = await starlingAdapter.connect(payload && payload.address, payload && payload.username);
+      socket.emit('horizon:result', { data: data });
+    } catch (e) { socket.emit('horizon:result', { error: e.message }); }
+  });
+  socket.on('horizon:disconnect', async () => {
+    try { socket.emit('horizon:result', { data: await starlingAdapter.disconnect() }); }
+    catch (e) { socket.emit('horizon:result', { error: e.message }); }
+  });
+  socket.on('horizon:respawn', async () => {
+    try { socket.emit('horizon:result', { data: await starlingAdapter.respawn() }); }
+    catch (e) { socket.emit('horizon:result', { error: e.message }); }
+  });
   socket.on('horizon:snapshot', async () => {
     try { socket.emit('horizon:result', { data: await starlingAdapter.snapshot() }); }
     catch (e) { socket.emit('horizon:result', { error: e.message }); }
@@ -4489,6 +4516,17 @@ button.small { min-height:34px; }
     <button type="button" id="horizonStopBtn">إيقاف حركة Starling</button>
   </div>
   <div class="grid2" style="margin-top:8px">
+    <input id="horizonAddress" type="text" placeholder="عنوان السيرفر مثل play.example.net:25565">
+    <input id="horizonUsername" type="text" placeholder="اسم اللاعب (اختياري)">
+  </div>
+  <div class="grid2" style="margin-top:8px">
+    <button type="button" id="horizonConnectBtn">اتصال Starling بالسيرفر</button>
+    <button type="button" id="horizonDisconnectBtn">فصل Starling عن السيرفر</button>
+  </div>
+  <div class="grid2" style="margin-top:8px">
+    <button type="button" id="horizonRespawnBtn">إعادة إحياء اللاعب</button>
+  </div>
+  <div class="grid2" style="margin-top:8px">
     <input id="horizonCommand" type="text" placeholder="أمر Starling مثل: inventory أو move forward 2">
     <button type="button" id="horizonSend">تنفيذ أمر</button>
   </div>
@@ -4847,6 +4885,18 @@ $('horizonCheck').onclick = function () {
 };
 $('horizonStateBtn').onclick = function () { socket.emit('horizon:state'); };
 $('horizonSnapshotBtn').onclick = function () { $('horizonState').textContent = 'جاري قراءة الحالة والمخزون...'; socket.emit('horizon:snapshot'); };
+$('horizonConnectBtn').onclick = function () {
+  var address = $('horizonAddress').value.trim();
+  var username = $('horizonUsername').value.trim();
+  if (!address) return toast('اكتب عنوان السيرفر أولاً');
+  $('horizonState').textContent = 'جاري إرسال طلب الاتصال إلى Starling...';
+  socket.emit('horizon:connect', { address: address, username: username });
+};
+$('horizonDisconnectBtn').onclick = function () {
+  if (!confirm('هل تريد فصل جلسة Starling الحالية عن السيرفر؟')) return;
+  socket.emit('horizon:disconnect');
+};
+$('horizonRespawnBtn').onclick = function () { socket.emit('horizon:respawn'); };
 $('horizonMoveBtn').onclick = function () { socket.emit('horizon:action', { action: 'move', args: { direction: 'forward', seconds: 1 } }); };
 $('horizonStopBtn').onclick = function () { socket.emit('horizon:action', { action: 'stop', args: {} }); };
 $('horizonSend').onclick = function () {
